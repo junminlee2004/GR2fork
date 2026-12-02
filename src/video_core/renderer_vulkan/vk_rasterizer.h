@@ -162,7 +162,8 @@ private:
 
     void BindBuffers(const Shader::Info& stage, Shader::Backend::Bindings& binding,
                      Shader::PushData& push_data);
-    void BindTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding);
+    void PrepareTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding);
+    void BindTextures();
     bool BindResources(const Pipeline* pipeline);
 
     void BindVertexBuffers(const GraphicsPipeline* pipeline);
@@ -310,7 +311,7 @@ private:
     bool bind_lean_{};
     u64 bindlean_primes_{};
     u64 bindlean_full_{};
-    // findimg_slot_hint: the bound pipeline's hint cursor for BindTextures,
+    // findimg_slot_hint: the bound pipeline's hint cursor for PrepareTextures,
     // both null when off. Every binding ordinal consumes one slot, rejected
     // or not, so the ordinals stay stable from the first bind.
     bool findimg_hint_{};
@@ -514,8 +515,19 @@ private:
         ImageBinding* end() {
             return slots.data() + n;
         }
+        u32 size() const noexcept {
+            return n;
+        }
     };
     ImageBindingList image_bindings;
+    // One entry per prepared stage: its run of image_bindings and the image_infos slots
+    // reserved for them, which BindTextures fills once every stage has resolved its images.
+    struct StageImages {
+        u32 first_binding;
+        u32 first_info;
+        u32 count;
+    };
+    boost::container::static_vector<StageImages, Shader::MaxStageTypes> stage_images;
     // Constructed and destroyed two or three times per draw as a local.
     boost::container::static_vector<u32, Shader::NUM_IMAGES> image_descriptor_array_sizes;
     bool attachment_feedback_loop{};

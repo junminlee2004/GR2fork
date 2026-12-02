@@ -726,7 +726,6 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
                 // We have a larger image created and a separate one, representing a subres of it
                 // bound as render target. In this case we need to rebind render target.
                 if (cache_image.binding.is_target) {
-                    cache_image.binding.needs_rebind = 1u;
                     NoteRebind();
                     if (merged_image_id) {
                         Image& merged = slot_images[merged_image_id];
@@ -773,7 +772,6 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     RefreshImage(new_image);
 
     if (src_image.binding.is_bound || src_image.binding.is_target) {
-        src_image.binding.needs_rebind = 1u;
         NoteRebind();
     }
 
@@ -1050,7 +1048,7 @@ ImageId TextureCache::FindImageMemoizedSlow(ImageDesc& desc, const AmdGpu::Image
             ++findimg_evictions_;
         }
         e.valid = false;
-        // A crop source binds through FindSubrectView's copy, which a consumed hit would skip.
+        // A crop source binds through RefreshSubrect's copy, which a consumed hit would skip.
         if (desc.IsSubrectTexture(slot_images[real].info)) {
             return real;
         }

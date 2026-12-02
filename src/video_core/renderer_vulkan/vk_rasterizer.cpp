@@ -1513,6 +1513,8 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     set_writes.clear();
     buffer_info_n_ = 0;
     image_infos.clear();
+    image_bindings.clear();
+    stage_images.clear();
     // A ready plan stands in for the write list this bind would rebuild; the
     // passes below still fill the info arrays the plan's entries point at.
     auto& plan = pipeline->bind_plan;
@@ -1563,9 +1565,10 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
         // A stage's buffers and its samplers each collapse into one write; the
         // image loop still emits one per descriptor array.
         BindBuffers(*stage, binding, push_data);
-        BindTextures(*stage, binding);
+        PrepareTextures(*stage, binding);
         uses_dma |= stage->uses_dma;
     }
+    BindTextures();
     bind_buffer_n_ = buffer_info_n_;
     bind_image_n_ = static_cast<u32>(image_infos.size());
     if (plan_hit_) {
@@ -2229,9 +2232,17 @@ static void AppendImageInfo(Infos& infos, vk::Sampler sampler, vk::ImageView vie
     std::memset(reinterpret_cast<u8*>(&info) + 20, 0, 4);
 }
 
-void Rasterizer::BindTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding) {
-    image_bindings.clear();
+// Fills a slot AppendImageInfo reserved, leaving its zeroed tail bytes as they are.
+static void SetImageInfo(vk::DescriptorImageInfo& info, vk::Sampler sampler, vk::ImageView view,
+                         vk::ImageLayout layout) {
+    info.sampler = sampler;
+    info.imageView = view;
+    info.imageLayout = layout;
+}
+
+void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bindings& binding) {
     image_descriptor_array_sizes.clear();
+    const u32 first_binding = image_bindings.size();
     const u32 first_image_idx = image_infos.size();
     // For loading/storing to explicit mip levels, when no native instruction support, bind an array
     // of descriptors consecutively, 1 for each mip level. The shader can index this with LOD
@@ -2333,7 +2344,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, Shader::Backend::Bindin
             }
             image->binding.is_bound = 1u;
             if (bind_prefetch_) {
-                // Warms what pass two reads first. A storage binding never reads
+                // Warms what BindTextures reads first. A storage binding never reads
                 // props there, and after a stencil redirect the memo backing belongs
                 // to the pre-redirect image, so its line is warmed for nothing.
                 if (!image_desc.is_written) {
@@ -2355,96 +2366,21 @@ void Rasterizer::BindTextures(const Shader::Info& stage, Shader::Backend::Bindin
         }
     }
 
-    // Second pass to re-bind images that were updated after binding
-    for (auto& [image_id, desc] : image_bindings) {
-        bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
-        if (!image_id) {
-            AppendImageInfo(image_infos, VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
-        } else {
-            // One slot lookup per binding: the rebind path is the only one
-            // that changes image_id, so only it refetches.
-            VideoCore::Image* image_ptr = &texture_cache.GetImage(image_id);
-            if (image_ptr->binding.needs_rebind ||
-                (desc.IsSubrectTexture(image_ptr->info) &&
-                 False(image_ptr->flags & VideoCore::ImageFlagBits::Registered))) [[unlikely]] {
-                image_ptr->binding = {};
-                image_id = texture_cache.FindImage(desc);
-                image_ptr = &texture_cache.GetImage(image_id);
-            }
-
-            bound_images.emplace_back(image_id);
-
-            auto& image = *image_ptr;
-            if (desc.IsSubrectTexture(image.info)) [[unlikely]] {
-                texture_cache.UpdateImage(image_id);
-                auto& view = runtime.FindSubrectView(image, *desc.info, desc.view_info);
-                AppendImageInfo(image_infos, VK_NULL_HANDLE, *view.image_view,
-                                vk::ImageLayout::eShaderReadOnlyOptimal);
-                continue;
-            }
-            const vk::ImageView image_view = texture_cache.FindTexture(image_id, desc);
-            image.binding.is_storage |= is_storage;
-            vk::ImageLayout bound_layout;
-
-            // The image is either bound as storage in a separate descriptor or bound as render
-            // target in feedback loop. Depth images are excluded because they can't be bound as
-            // storage and feedback loop doesn't make sense for them
-            if ((image.binding.force_general || image.binding.is_target) &&
-                !image.info.props.is_depth) {
-                draw_samples_target_ = draw_samples_target_ || image.binding.is_target != 0;
-                if (instance.IsAttachmentFeedbackLoopLayoutSupported() && image.binding.is_target) {
-                    needs_barrier |= runtime.Transit(
-                        &image, vk::ImageLayout::eAttachmentFeedbackLoopOptimalEXT,
-                        vk::PipelineStageFlagBits2::eAllGraphics, vk::AccessFlagBits2::eShaderRead);
-                } else {
-                    needs_barrier |= runtime.Transit(
-                        &image, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eAllCommands,
-                        vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite,
-                        desc.view_info.range);
-                }
-                bound_layout = image.backing->state.layout;
-            } else if (is_storage) {
-                needs_barrier |= runtime.Transit(
-                    &image, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eAllCommands,
-                    vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite,
-                    desc.view_info.range);
-                bound_layout = image.backing->state.layout;
-            } else {
-                const auto new_layout = image.info.props.is_depth
-                                            ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
-                                            : vk::ImageLayout::eShaderReadOnlyOptimal;
-                // A no-op under the backing's current epoch repeats with the layout it
-                // recorded; the compare uses the live image, as a rebind re-resolve
-                // moves memo_backing.
-                if (bind_noop_ && desc.memo_bind_epoch != 0 &&
-                    desc.memo_bind_epoch == image.backing_epoch &&
-                    desc.memo_backing == image.backing) {
-                    bound_layout = desc.memo_bind_layout;
-                    ++bindnoop_hits_;
-                } else {
-                    // The stage mask is the one RecordBindNoop probes with.
-                    needs_barrier |=
-                        runtime.Transit(&image, new_layout, VideoCore::Image::kShaderReadStages,
-                                        vk::AccessFlagBits2::eShaderRead, desc.view_info.range);
-                    bound_layout = image.backing->state.layout;
-                    if (bind_noop_) {
-                        if (desc.memo_slot != VideoCore::TextureCache::ImageDesc::NoMemoSlot) {
-                            texture_cache.RecordBindNoop(image_id, desc, new_layout);
-                        }
-                        ++bindnoop_slow_;
-                    }
-                }
-            }
-            AppendImageInfo(image_infos, VK_NULL_HANDLE, image_view, bound_layout);
-        }
+    // BindTextures fills these infos once every stage has resolved its images, since a later
+    // stage's lookup can replace an image this one resolved. Reserving the slots here keeps
+    // each stage's images ahead of its samplers in image_infos.
+    const u32 stage_bindings = image_bindings.size() - first_binding;
+    for (u32 i = 0; i < stage_bindings; ++i) {
+        AppendImageInfo(image_infos, VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
     }
+    stage_images.push_back(StageImages{first_binding, first_image_idx, stage_bindings});
 
     // On a plan hit binding.unified is not advanced past the image arrays and
     // drifts for the rest of the bind; its only consumers are the dstBinding
     // stores the same gate skips, so any new consumer must restore the walk.
     if (!plan_hit_) {
         u32 image_info_idx = first_image_idx;
-        u32 image_binding_idx = 0;
+        u32 image_binding_idx = first_binding;
         for (u32 array_size : image_descriptor_array_sizes) {
             const auto& [_, desc] = image_bindings[image_binding_idx];
             const bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
@@ -2501,6 +2437,113 @@ void Rasterizer::BindTextures(const Shader::Info& stage, Shader::Backend::Bindin
     }
 }
 
+void Rasterizer::BindTextures() {
+    // Every stage has looked up its images by now. A later lookup can have unregistered an
+    // image an earlier one resolved, so re-resolve those before anything is bound.
+    for (auto& [image_id, desc] : image_bindings) {
+        if (!image_id) {
+            continue;
+        }
+        auto& image = texture_cache.GetImage(image_id);
+        if (!image.IsRegistered()) [[unlikely]] {
+            image.binding = {};
+            image_id = texture_cache.FindImage(desc);
+        }
+    }
+
+    for (auto& [image_id, desc] : image_bindings) {
+        if (!image_id) {
+            continue;
+        }
+        auto& image = texture_cache.GetImage(image_id);
+        if (desc.IsSubrectTexture(image.info)) [[unlikely]] {
+            texture_cache.UpdateImage(image_id);
+            runtime.RefreshSubrect(image, *desc.info);
+        }
+    }
+
+    for (const auto& stage : stage_images) {
+        for (u32 i = 0; i < stage.count; ++i) {
+            auto& [image_id, desc] = image_bindings[stage.first_binding + i];
+            if (!image_id) {
+                continue; // the reserved slot already holds the null descriptor
+            }
+            auto& image_info = image_infos[stage.first_info + i];
+            bound_images.emplace_back(image_id);
+
+            auto& image = texture_cache.GetImage(image_id);
+            DEBUG_ASSERT(image.IsRegistered());
+            if (desc.IsSubrectTexture(image.info)) [[unlikely]] {
+                auto& backing = image.FindBacking(
+                    {desc.info->size.width, desc.info->size.height, 1}, desc.info->num_samples);
+                ASSERT(backing.subrect_valid);
+                auto& view = image.FindView(desc.view_info, backing);
+                needs_barrier |= runtime.Transit(
+                    &image, &backing, vk::ImageLayout::eShaderReadOnlyOptimal,
+                    vk::PipelineStageFlagBits2::eAllCommands, vk::AccessFlagBits2::eShaderRead);
+                SetImageInfo(image_info, VK_NULL_HANDLE, *view.image_view,
+                             vk::ImageLayout::eShaderReadOnlyOptimal);
+                continue;
+            }
+            const bool is_storage = desc.type == VideoCore::TextureCache::BindingType::Storage;
+            const vk::ImageView image_view = texture_cache.FindTexture(image_id, desc);
+            image.binding.is_storage |= is_storage;
+            vk::ImageLayout bound_layout;
+
+            // The image is either bound as storage in a separate descriptor or bound as render
+            // target in feedback loop. Depth images are excluded because they can't be bound as
+            // storage and feedback loop doesn't make sense for them
+            if ((image.binding.force_general || image.binding.is_target) &&
+                !image.info.props.is_depth) {
+                draw_samples_target_ = draw_samples_target_ || image.binding.is_target != 0;
+                if (instance.IsAttachmentFeedbackLoopLayoutSupported() && image.binding.is_target) {
+                    needs_barrier |= runtime.Transit(
+                        &image, vk::ImageLayout::eAttachmentFeedbackLoopOptimalEXT,
+                        vk::PipelineStageFlagBits2::eAllGraphics, vk::AccessFlagBits2::eShaderRead);
+                } else {
+                    needs_barrier |= runtime.Transit(
+                        &image, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eAllCommands,
+                        vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite,
+                        desc.view_info.range);
+                }
+                bound_layout = image.backing->state.layout;
+            } else if (is_storage) {
+                needs_barrier |= runtime.Transit(
+                    &image, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eAllCommands,
+                    vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite,
+                    desc.view_info.range);
+                bound_layout = image.backing->state.layout;
+            } else {
+                const auto new_layout = image.info.props.is_depth
+                                            ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                                            : vk::ImageLayout::eShaderReadOnlyOptimal;
+                // A no-op under the backing's current epoch repeats with the layout it
+                // recorded; the compare uses the live image, as a rebind re-resolve
+                // moves memo_backing.
+                if (bind_noop_ && desc.memo_bind_epoch != 0 &&
+                    desc.memo_bind_epoch == image.backing_epoch &&
+                    desc.memo_backing == image.backing) {
+                    bound_layout = desc.memo_bind_layout;
+                    ++bindnoop_hits_;
+                } else {
+                    // The stage mask is the one RecordBindNoop probes with.
+                    needs_barrier |=
+                        runtime.Transit(&image, new_layout, VideoCore::Image::kShaderReadStages,
+                                        vk::AccessFlagBits2::eShaderRead, desc.view_info.range);
+                    bound_layout = image.backing->state.layout;
+                    if (bind_noop_) {
+                        if (desc.memo_slot != VideoCore::TextureCache::ImageDesc::NoMemoSlot) {
+                            texture_cache.RecordBindNoop(image_id, desc, new_layout);
+                        }
+                        ++bindnoop_slow_;
+                    }
+                }
+            }
+            SetImageInfo(image_info, VK_NULL_HANDLE, image_view, bound_layout);
+        }
+    }
+}
+
 // ---- BeginRendering skip cache -------------------------------------------
 
 // Veto buckets for the BR guard chain (named per cache, reported in SESSION).
@@ -2534,10 +2577,6 @@ bool Rasterizer::BrGuardAttachment(const BrAttachmentGuard& g,
     if (False(image.flags & VideoCore::ImageFlagBits::Registered)) {
         // Deleted-but-slot-not-yet-erased (the chance-overlap FreeImage path).
         ++ctr.veto[BrVetoRegistered];
-        return false;
-    }
-    if (image.binding.needs_rebind) {
-        ++ctr.veto[BrVetoRebind];
         return false;
     }
     if (static_cast<const void*>(image.backing) != g.backing) {
@@ -2884,7 +2923,7 @@ const RenderState& Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) 
         }
         has_attachment = true;
         auto* image = &texture_cache.GetImage(image_id);
-        if (image->binding.needs_rebind) {
+        if (!image->IsRegistered()) {
             image_id = bound_images.emplace_back(texture_cache.FindImage(desc));
             image = &texture_cache.GetImage(image_id);
         }
@@ -2950,7 +2989,7 @@ const RenderState& Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) 
             texture_cache.IsMetaCleared(htile_address, slice);
         const bool is_stencil_clear = regs.depth_render_control.stencil_clear_enable;
         texture_cache.TouchMeta(htile_address, slice, false);
-        ASSERT(desc.view_info.range.extent.levels == 1 && !image.binding.needs_rebind);
+        ASSERT(desc.view_info.range.extent.levels == 1 && image.IsRegistered());
 
         const bool has_stencil = image.info.props.has_stencil;
         // Stencil writes can be enabled while depth writes are off.

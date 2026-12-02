@@ -92,6 +92,7 @@ enum class SharpFetchPostOp : u8 {
     ClearStrideAndBitshiftDw2WithImm,
     // For images,
     ConvertCubeTo2DArray,
+    BitwiseAndDw1WithImm,
     // For samplers
     DisableAnisoIfSingleLod,
     ForceRepeatXyzClamp,
@@ -170,6 +171,7 @@ struct ImageResource {
     u8 constant_mip_index{};
     MipStorageFallbackMode mip_fallback_mode{};
     SharpFetchPostOp post_op{};
+    u32 post_op_dw1_mask{};
 
     // An r128 T# is half a sharp and always assembles.
     void ResolveDirectRead() noexcept {
@@ -187,6 +189,8 @@ struct ImageResource {
             if (post_op == SharpFetchPostOp::ConvertCubeTo2DArray) {
                 image.type = u64(AmdGpu::ImageType::Color2DArray);
                 image.depth = (image.depth + 1) * 6 - 1;
+            } else if (post_op == SharpFetchPostOp::BitwiseAndDw1WithImm) {
+                reinterpret_cast<u32*>(&image)[1] &= post_op_dw1_mask;
             }
         }
         // Unlogged for the same inlining reason as the buffer form above.
