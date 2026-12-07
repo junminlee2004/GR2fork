@@ -17,7 +17,7 @@ void MemoryBarrier(EmitContext& ctx, spv::Scope scope) {
 }
 } // Anonymous namespace
 
-void EmitBarrier(EmitContext& ctx, IR::Inst* inst) {
+void EmitControlBarrier(EmitContext& ctx, bool order_buffers) {
     const auto execution{spv::Scope::Workgroup};
     spv::Scope memory;
     spv::MemorySemanticsMask memory_semantics;
@@ -29,13 +29,17 @@ void EmitBarrier(EmitContext& ctx, IR::Inst* inst) {
         memory_semantics =
             spv::MemorySemanticsMask::AcquireRelease | spv::MemorySemanticsMask::WorkgroupMemory;
         // Storage buffer accesses are only ordered when the barrier asks for it.
-        if (inst->Flags<bool>()) {
+        if (order_buffers) {
             memory_semantics = memory_semantics | spv::MemorySemanticsMask::UniformMemory;
         }
     }
     ctx.OpControlBarrier(ctx.ConstU32(static_cast<u32>(execution)),
                          ctx.ConstU32(static_cast<u32>(memory)),
                          ctx.ConstU32(static_cast<u32>(memory_semantics)));
+}
+
+void EmitBarrier(EmitContext& ctx, IR::Inst* inst) {
+    EmitControlBarrier(ctx, inst->Flags<bool>());
 }
 
 void EmitSubgroupBarrier(EmitContext& ctx) {

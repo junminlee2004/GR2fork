@@ -16,7 +16,7 @@
 #include "common/rdtsc.h"
 #include "common/scope_exit.h"
 #include "core/emulator_settings.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"
@@ -242,13 +242,21 @@ void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags fla
 
     tile_manager.TileImage(image, buffer_copies, download.buffer, download.offset);
 
-    const auto write_data = [this, image_addr, copy_size, download, discard_buffer_cache, is_sync] {
+    const auto write_data = [this, image_id, image_addr, copy_size, download, discard_buffer_cache,
+                             is_sync] {
         download.Invalidate();
-        Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image_addr), download.mapped,
-                                                  copy_size);
-        Skipcache::Framework::Instance().BumpMemGen();
-        if (discard_buffer_cache) {
-            buffer_cache.UnmarkRegionAsGpuModified(image_addr, copy_size, true);
+        Image& image = slot_images[image_id];
+        {
+            std::scoped_lock lk{image.mutex};
+            MarkDirtyIfEdgesModified(image);
+            if (False(image.flags & ImageFlagBits::Dirty)) {
+                Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image_addr),
+                                                          download.mapped, copy_size);
+                Skipcache::Framework::Instance().BumpMemGen();
+                if (discard_buffer_cache) {
+                    buffer_cache.UnmarkRegionAsGpuModified(image_addr, copy_size, true);
+                }
+            }
         }
         if (!is_sync) {
             runtime.GetStagingPool().FreeDeferred(download);
@@ -2074,14 +2082,15 @@ void TextureCache::GarbageCollectImages() {
     };
     bool pressured = false;
     bool aggresive = false;
+    u64 memory_usage = total_used_memory;
     u64 ticks_to_destroy = 0;
     size_t num_deletions = 0;
     boost::container::small_vector<ImageId, 8> download_queue;
     boost::container::small_vector<ImageId, 8> maybe_download;
 
     const auto configure = [&](bool allow_aggressive) {
-        pressured = total_used_memory >= pressure_gc_memory;
-        aggresive = allow_aggressive && total_used_memory >= critical_gc_memory;
+        pressured = memory_usage >= pressure_gc_memory;
+        aggresive = allow_aggressive && memory_usage >= critical_gc_memory;
         ticks_to_destroy = aggresive ? 160 : pressured ? 80 : 16;
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
         num_deletions = aggresive ? 40 : pressured ? 20 : 10;
@@ -2102,20 +2111,19 @@ void TextureCache::GarbageCollectImages() {
         if (num_deletions == 0) {
             return true;
         }
-        // An edge write means the guest reused the memory, so the image is freed without download.
+        if (True(image.flags & ImageFlagBits::Collected)) {
+            return false;
+        }
         MarkDirtyIfEdgesModified(image);
         const bool download = image.HasGpuValidData();
         if (download && (!pressured || !image.CanBeDownloaded())) {
             return false;
         }
         --num_deletions;
+        memory_usage -= Common::AlignUp(image.SizeBytes(), 1024);
+        image.flags |= ImageFlagBits::Collected;
         const auto image_id = slot_images.GetSlotId(image);
         if (download) {
-            {
-                std::scoped_lock lk{image.mutex};
-                UntrackImage(image_id);
-            }
-            UnregisterImage(image_id);
             if (image.gpu_hash != 0) {
                 maybe_download.push_back(image_id);
             } else {
@@ -2125,13 +2133,13 @@ void TextureCache::GarbageCollectImages() {
             FreeImage(image_id);
         }
         lru_lazy_frees_ += lru_lazy_touch;
-        if (total_used_memory < critical_gc_memory) {
+        if (memory_usage < critical_gc_memory) {
             if (aggresive) {
                 num_deletions >>= 2;
                 aggresive = false;
                 return false;
             }
-            if (pressured && total_used_memory < pressure_gc_memory) {
+            if (pressured && memory_usage < pressure_gc_memory) {
                 num_deletions >>= 1;
                 pressured = false;
             }
@@ -2143,7 +2151,7 @@ void TextureCache::GarbageCollectImages() {
     configure(false);
     image_lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
 
-    if (total_used_memory >= critical_gc_memory) {
+    if (memory_usage >= critical_gc_memory) {
         // If we are still over the critical limit, run an aggressive GC
         configure(true);
         image_lru_cache.ForEachItemBelow(gc_tick - ticks_to_destroy, clean_up);
@@ -2209,7 +2217,7 @@ void TextureCache::GarbageCollectImages() {
             if (image.gpu_hash == hash) {
                 download_queue.push_back(image_id);
             } else {
-                DeleteImage(image_id);
+                FreeImage(image_id);
             }
         }
     }
@@ -2233,8 +2241,10 @@ void TextureCache::GarbageCollectImages() {
 
     release(owned);
     for (const auto& image_id : download_queue) {
-        DeleteImage(image_id);
+        FreeImage(image_id);
     }
+
+    ASSERT(memory_usage == total_used_memory);
 }
 
 void TextureCache::GarbageCollectSamplers() {

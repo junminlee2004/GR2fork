@@ -12,7 +12,7 @@
 #include "common/debug.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "shader_recompiler/resource.h"
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/amdgpu/liverpool.h"
@@ -1716,6 +1716,7 @@ void Rasterizer::ReadVertexLayout(const GraphicsPipeline* pipeline,
 }
 
 void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
+    Common::RecursiveSharedLock lock{mapped_ranges_mutex};
     const auto& regs = liverpool->regs;
     VertexInputs<vk::VertexInputAttributeDescription2EXT> attributes;
     VertexInputs<vk::VertexInputBindingDescription2EXT> bindings;
@@ -1772,8 +1773,10 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
     // Build list of ranges covering the requested buffers
     VertexInputs<BufferRange> ranges{};
     for (const auto& buffer : guest_buffers) {
-        if (buffer.base_address != 0 && buffer.GetSize() > 0) {
-            ranges.emplace_back(buffer.base_address, buffer.base_address + buffer.GetSize());
+        const u64 mapped_size =
+            buffer.base_address != 0 ? MappedSize(buffer.base_address, buffer.GetSize()) : 0;
+        if (mapped_size != 0) {
+            ranges.emplace_back(buffer.base_address, buffer.base_address + mapped_size);
         }
     }
 
@@ -1796,7 +1799,7 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
 
     // Map buffers for merged ranges
     for (auto& range : ranges_merged) {
-        const u64 size = memory->ClampRangeSize(range.base_address, range.GetSize());
+        const u64 size = range.GetSize();
         std::tie(range.buffer, range.offset) = buffer_cache.ObtainBuffer(range.base_address, size);
         needs_barrier |= runtime.IsBufferAccessed(range.buffer, range.offset, size);
         bound_buffers.emplace_back(range.buffer, range.offset, size,
@@ -1809,13 +1812,14 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
     VertexInputs<vk::DeviceSize> host_sizes;
     VertexInputs<vk::DeviceSize> host_strides;
     for (const auto& buffer : guest_buffers) {
-        if (buffer.base_address != 0 && buffer.GetSize() > 0) {
-            const auto host_buffer_info =
-                std::ranges::find_if(ranges_merged, [&](const BufferRange& range) {
-                    return buffer.base_address >= range.base_address &&
-                           buffer.base_address < range.end_address;
-                });
-            ASSERT(host_buffer_info != ranges_merged.cend());
+        const auto host_buffer_info =
+            std::ranges::find_if(ranges_merged, [&](const BufferRange& range) {
+                return buffer.base_address >= range.base_address &&
+                       buffer.base_address < range.end_address;
+            });
+        const u64 mapped_size =
+            buffer.base_address != 0 ? MappedSize(buffer.base_address, buffer.GetSize()) : 0;
+        if (mapped_size != 0 && host_buffer_info != ranges_merged.cend()) {
             host_buffers.emplace_back(host_buffer_info->buffer->Handle());
             host_offsets.push_back(host_buffer_info->offset + buffer.base_address -
                                    host_buffer_info->base_address);
@@ -1823,7 +1827,7 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
             host_buffers.emplace_back(VK_NULL_HANDLE);
             host_offsets.push_back(0);
         }
-        host_sizes.push_back(buffer.GetSize());
+        host_sizes.push_back(mapped_size);
         host_strides.push_back(buffer.GetStride());
     }
 
@@ -1851,8 +1855,7 @@ void Rasterizer::BindIndexBuffer(u32 index_offset, bool is_indirect) {
     const u32 num_indices =
         is_indirect ? regs.max_index_size : std::min(regs.num_indices, regs.max_index_size);
     const u64 requested_size = u64(num_indices) * index_size;
-    const u64 mapped_size =
-        base_address != 0 ? memory->ClampRangeSize(index_address, requested_size) : 0;
+    const u64 mapped_size = base_address != 0 ? MappedSize(index_address, requested_size) : 0;
     u32 index_buffer_size = static_cast<u32>(Common::AlignDown(mapped_size, index_size));
     vk::Buffer index_buffer{};
     u64 buffer_offset{};
@@ -2088,6 +2091,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
     if (batch_copy_lock_ && !Core::MemoryManager::tls_in_guest_copy_scope) {
         copy_scope.emplace(memory);
     }
+    Common::RecursiveSharedLock lock{mapped_ranges_mutex};
 
     const u32 stage_binds = static_cast<u32>(stage.buffers.size());
     ++bindscratch_calls_;
@@ -2161,15 +2165,24 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 lds_buffer.Commit();
                 buffer_infos[info_n++] =
                     vk::DescriptorBufferInfo{lds_buffer.Handle(), offset, lds_size};
+            } else if (desc.buffer_type == Shader::BufferType::OrderedCountUtility) {
+                auto& ordered_count_buffer = buffer_cache.GetStreamBuffer();
+                const u32 scratch_size = OrderedCount::UtilityBufferSize;
+                const auto [data, offset] = ordered_count_buffer.Map(scratch_size, alignment);
+                std::memset(data, 0, scratch_size);
+                ordered_count_buffer.Commit();
+                buffer_infos[info_n++] =
+                    vk::DescriptorBufferInfo{ordered_count_buffer.Handle(), offset, scratch_size};
             } else {
                 UNREACHABLE_MSG("Unexpected buffer type {}", u32(desc.buffer_type));
             }
         } else {
             const auto vsharp = desc.GetSharp(stage);
-            if (vsharp.base_address == 0 || vsharp.GetSize() == 0) {
+            const u64 size =
+                vsharp.base_address != 0 ? MappedSize(vsharp.base_address, vsharp.GetSize()) : 0;
+            if (size == 0) {
                 buffer_infos[info_n++] = vk::DescriptorBufferInfo{VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
             } else {
-                const u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
                 VideoCore::ObtainBufferFlags flags = {};
                 if (desc.is_written) {
                     flags |= VideoCore::ObtainBufferFlags::IsWritten;
@@ -3257,6 +3270,15 @@ bool Rasterizer::IsMapped(VAddr addr, u64 size) {
     return true;
 }
 
+u64 Rasterizer::MappedSize(VAddr addr, u64 size) {
+    Common::RecursiveSharedLock lock{mapped_ranges_mutex};
+    const auto it = mapped_ranges.find(addr);
+    if (it == mapped_ranges.end()) {
+        return 0;
+    }
+    return std::min<u64>(size, it->upper() - addr);
+}
+
 void Rasterizer::MapMemory(VAddr addr, u64 size) {
     {
         std::scoped_lock lock{mapped_ranges_mutex};
@@ -3274,7 +3296,7 @@ void Rasterizer::RegisterMemory(VAddr addr, u64 size) {
 
 void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
     buffer_cache.InvalidateMemory(addr, size);
-    texture_cache.UnmapMemory(addr, size);
+    liverpool->SendCommand<true>([this, addr, size] { texture_cache.UnmapMemory(addr, size); });
     {
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges -= decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);

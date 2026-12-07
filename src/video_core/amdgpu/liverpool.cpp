@@ -13,7 +13,7 @@
 #include "core/emulator_settings.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/videoout/driver.h"
-#include "core/memory.h"
+#include "core/memory/kernel.h"
 #include "core/platform.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
@@ -1027,6 +1027,11 @@ std::span<const u32> Liverpool::RunGraphicsPackets(std::span<const u32> dcb, uin
                                                cs_program);
             }
             if (rasterizer && (cs_program.dispatch_initiator & 1)) {
+                const bool ordered_append_enable = (cs_program.dispatch_initiator & (1 << 3));
+                if (ordered_append_enable) {
+                    const bool is_per_workgroup = (cs_program.dispatch_initiator & (1 << 4));
+                    ASSERT_MSG(!is_per_workgroup, "ORDERED_APPEND_MODE is per-workgroup");
+                }
                 marked("DispatchDirect", header, [&] { rasterizer->DispatchDirect(); });
             }
             break;

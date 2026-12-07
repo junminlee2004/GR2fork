@@ -41,6 +41,8 @@ struct ImageViewInfo {
     vk::Format format = vk::Format::eR8G8B8A8Unorm;
     SubresourceRange range;
     AmdGpu::CompMapping mapping{AmdGpu::IdentityMapping};
+    // CompMapping is two bytes; owned like the tail below for the memcmp.
+    std::array<u8, 2> mapping_reserved{};
     u32 min_lod = 0;
     bool is_storage = false;
     // Explicit tail: with every byte owned, the equality below may legally be

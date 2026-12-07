@@ -4,6 +4,7 @@
 #pragma once
 
 #include "video_core/amdgpu/pixel_format.h"
+#include "video_core/amdgpu/swizzle.h"
 #include "video_core/amdgpu/tiling.h"
 
 namespace AmdGpu {
@@ -55,6 +56,14 @@ struct BlendControl {
     u32 disable_rop3 : 1;
 
     bool operator==(const BlendControl& other) const = default;
+
+    bool NeedsSelfScale() const {
+        return enable &&
+               (color_func == AmdGpu::BlendControl::BlendFunc::Min ||
+                color_func == AmdGpu::BlendControl::BlendFunc::Max) &&
+               color_src_factor == AmdGpu::BlendControl::BlendFactor::SrcColor &&
+               color_dst_factor == AmdGpu::BlendControl::BlendFactor::DstColor;
+    }
 };
 
 struct ColorControl {
@@ -114,60 +123,24 @@ struct ColorBufferMask {
     }
 };
 
-// Draw-rate table built at compile time from the same MRT table and
-// RemapSwizzle, so the mapping stays defined in one place. comp_swap (2 bits)
-// and format (5 bits) make the index 0..127 by construction, so Swizzle() needs
-// no bounds check. Zero-component format codes keep the default entry: skipping
-// them keeps the builder off mrt_swizzles[...][components - 1 == 0xFFFFFFFF],
-// and operator bool() rejects code 0 while no color target carries the others.
+// Draw-rate table built once from CompSwapMapping and RemapStoreSwizzle, so
+// the mapping stays defined in one place. comp_swap (2 bits) and format
+// (5 bits) make the index 0..127 by construction, so Swizzle() needs no
+// bounds check. The swizzle helpers are not constexpr, so it is filled at
+// static init.
 namespace tables {
-consteval std::array<CompMapping, 128> BuildColorSwizzleLut() {
-    // clang-format off
-    constexpr std::array<std::array<CompMapping, 4>, 4> mrt_swizzles{{
-        // Standard
-        std::array<CompMapping, 4>{{
-            {.r = CompSwizzle::Red, .g = CompSwizzle::Zero, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Red, .g = CompSwizzle::Green, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Red, .g = CompSwizzle::Green, .b = CompSwizzle::Blue, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Red, .g = CompSwizzle::Green, .b = CompSwizzle::Blue, .a = CompSwizzle::Alpha},
-        }},
-        // Alternate
-        std::array<CompMapping, 4>{{
-            {.r = CompSwizzle::Green, .g = CompSwizzle::Zero, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Red, .g = CompSwizzle::Alpha, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Red, .g = CompSwizzle::Green, .b = CompSwizzle::Alpha, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Blue, .g = CompSwizzle::Green, .b = CompSwizzle::Red, .a = CompSwizzle::Alpha},
-        }},
-        // StandardReverse
-        std::array<CompMapping, 4>{{
-            {.r = CompSwizzle::Blue, .g = CompSwizzle::Zero, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Green, .g = CompSwizzle::Red, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Blue, .g = CompSwizzle::Green, .b = CompSwizzle::Red, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Alpha, .g = CompSwizzle::Blue, .b = CompSwizzle::Green, .a = CompSwizzle::Red},
-        }},
-        // AlternateReverse
-        std::array<CompMapping, 4>{{
-            {.r = CompSwizzle::Alpha, .g = CompSwizzle::Zero, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Alpha, .g = CompSwizzle::Red, .b = CompSwizzle::Zero, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Alpha, .g = CompSwizzle::Green, .b = CompSwizzle::Red, .a = CompSwizzle::Zero},
-            {.r = CompSwizzle::Alpha, .g = CompSwizzle::Red, .b = CompSwizzle::Green, .a = CompSwizzle::Blue},
-        }},
-    }};
-    // clang-format on
+inline std::array<CompMapping, 128> BuildColorSwizzleLut() {
     std::array<CompMapping, 128> lut{};
     for (u32 swap = 0; swap < 4; ++swap) {
         for (u32 fmt = 0; fmt < 32; ++fmt) {
-            const u32 components = static_cast<u32>(NUM_COMPONENTS[fmt]);
-            if (components == 0) {
-                continue;
-            }
+            const auto format = DataFormat(fmt);
             lut[swap << 5 | fmt] =
-                RemapSwizzle(DataFormat(fmt), mrt_swizzles[swap][components - 1]);
+                RemapStoreSwizzle(format, CompSwapMapping(CompSwap(swap), NumComponents(format)));
         }
     }
     return lut;
 }
-inline constexpr auto kColorSwizzleLut = BuildColorSwizzleLut();
+inline const auto kColorSwizzleLut = BuildColorSwizzleLut();
 } // namespace tables
 
 struct ColorBuffer {

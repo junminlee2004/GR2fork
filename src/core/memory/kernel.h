@@ -1,0 +1,217 @@
+// SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <bit>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+#include "common/singleton.h"
+#include "common/types.h"
+#include "core/memory/address_space.h"
+#include "core/memory/blockpool.h"
+#include "core/memory/budget.h"
+#include "core/memory/dmem_map.h"
+#include "core/memory/flexible_pool.h"
+#include "core/memory/vm_map.h"
+
+namespace Vulkan {
+class Rasterizer;
+}
+
+namespace Libraries::Kernel {
+struct OrbisQueryInfo;
+}
+
+namespace Core::Devtools::Widget {
+class MemoryMapViewer;
+}
+
+namespace Core {
+
+constexpr u64 DEFAULT_MAPPING_BASE = 0x200000000;
+constexpr u64 GUEST_PAGE_BITS = 14;
+constexpr u64 GUEST_PAGE_SIZE = 1ULL << GUEST_PAGE_BITS;
+
+class MemoryManager {
+    static constexpr u64 PAGE_SIZE = 0x4000;
+    static constexpr u64 PAGE_MASK = PAGE_SIZE - 1;
+
+public:
+    explicit MemoryManager();
+    ~MemoryManager();
+
+    void SetRasterizer(Vulkan::Rasterizer* rasterizer_) {
+        blockpool.SetRasterizer(rasterizer_);
+        vm_map.SetRasterizer(rasterizer_);
+        dmem.SetRasterizer(rasterizer_);
+        rasterizer = rasterizer_;
+    }
+
+    AddressSpace& GetAddressSpace() {
+        return impl;
+    }
+
+    Blockpool& GetBlockpool() {
+        return blockpool;
+    }
+
+    DmemManager& GetDmemManager() {
+        return dmem;
+    }
+
+    FlexibleMemoryPool& GetFlexiblePool() {
+        return flex_pool;
+    }
+
+    VmMap& GetVmMap() {
+        return vm_map;
+    }
+
+    BudgetState& GetBudget() {
+        return budget;
+    }
+
+    u64 GetTotalDirectSize() const {
+        return total_direct_size;
+    }
+
+    u64 GetTotalFlexibleSize() const {
+        return total_flexible_size;
+    }
+
+    u64 GetAvailableFlexibleSize() const {
+        return budget.mlock_limit[u32(BudgetPtype::BigApp)] -
+               budget.mlock_used[u32(BudgetPtype::BigApp)];
+    }
+
+    VAddr SystemReservedVirtualBase() noexcept {
+        return impl.SystemReservedVirtualBase();
+    }
+
+    bool IsValidGpuMapping(VAddr virtual_addr, u64 size) {
+        // The PS4's GPU can only handle 40 bit addresses.
+        const VAddr max_gpu_address{0x10000000000};
+        return virtual_addr + size < max_gpu_address;
+    }
+
+    bool IsValidMapping(const VAddr virtual_addr, const u64 size = 0) {
+        if (virtual_addr < vm_map.MinOffset() || virtual_addr >= vm_map.MaxOffset()) {
+            return false;
+        }
+        return size <= vm_map.MaxOffset() - virtual_addr;
+    }
+
+    bool TryWriteBacking(void* address, const void* data, u64 size);
+
+    /// Returns and resets the calling thread's backing write memo counters. The backing page
+    /// table made the memo unnecessary, so they stay zero.
+    struct BackingWriteStats {
+        u64 calls;
+        u64 hits;
+        u64 hit_bytes;
+        u64 miss_bytes;
+        u64 multi;
+    };
+    static BackingWriteStats DrainBackingWriteStats() {
+        return {};
+    }
+
+    void CopySparseMemory(VAddr source, u8* dest, u64 size);
+
+    /// Marks a batch of guest copies on this thread. Guest copies go through the backing page
+    /// table and take no lock, so only the outermost scope sets tls_in_guest_copy_scope.
+    class GuestCopyScope {
+    public:
+        explicit GuestCopyScope(MemoryManager*) : owner_{!tls_in_guest_copy_scope} {
+            tls_in_guest_copy_scope = true;
+        }
+        ~GuestCopyScope() {
+            if (owner_) {
+                tls_in_guest_copy_scope = false;
+            }
+        }
+        GuestCopyScope(const GuestCopyScope&) = delete;
+        GuestCopyScope& operator=(const GuestCopyScope&) = delete;
+
+    private:
+        bool owner_;
+    };
+
+    static inline thread_local bool tls_in_guest_copy_scope = false;
+
+    /// A contiguous run of the never-protected physical backing view.
+    struct BackingSpan {
+        u8* ptr;
+        u64 size;
+    };
+    /// Resolves [virtual_addr, virtual_addr + size) to backing spans for the stream copy lane.
+    /// Returns the span count, or 0 when any part of the range lacks physical backing (the
+    /// caller copies inline instead). On success with open_push_window the caller must call
+    /// EndBackingPush once its jobs are queued.
+    u32 ResolveBackingSpans(VAddr virtual_addr, u64 size, BackingSpan* out, u32 max_spans,
+                            bool open_push_window);
+
+    /// Called (if registered) when a range leaves the backing page table, so the stream copy
+    /// lane can drain jobs whose backing pointers would go stale.
+    static void RegisterUnmapDrain(void (*drain)());
+
+    /// Ends the push window ResolveBackingSpans opened.
+    static void EndBackingPush();
+
+    void SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1, bool use_extended_mem2);
+
+    s32 MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags, s32 fd,
+                  u64 offset, std::string_view name);
+
+    s32 UnmapMemory(VAddr virtual_addr, u64 size);
+
+    s32 MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype, MemoryProt prot,
+                        MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift);
+
+    s32 PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype);
+
+    s32 PoolUnmap(VAddr virtual_addr, u64 size);
+
+    s32 QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
+                        VmEntryFlags* eflags = nullptr);
+
+    s32 Protect(VAddr start, u64 size, MemoryProt new_prot);
+
+    s32 ProtectType(VAddr start, u64 size, DmemMemoryType new_mtype, MemoryProt new_prot);
+
+    s32 VirtualQuery(VAddr addr, s32 flags, ::Libraries::Kernel::OrbisVirtualQueryInfo* info);
+
+    void NameVirtualRange(VAddr virtual_addr, u64 size, std::string_view name);
+
+    void InvalidateMemory(VAddr addr, u64 size) const;
+
+private:
+    AddressSpace impl;
+    BudgetState budget;
+    Blockpool blockpool;
+    DmemManager dmem;
+    VmMap vm_map;
+    FlexibleMemoryPool flex_pool;
+    std::mutex vnode_mutex;
+    std::unordered_map<std::string, std::weak_ptr<VmObject>> vnode_objects;
+    Vulkan::Rasterizer* rasterizer;
+    u64 total_direct_size{};
+    u64 total_flexible_size{};
+    s32 sdk_version{};
+
+    friend class ::Core::Devtools::Widget::MemoryMapViewer;
+};
+
+using Memory = Common::Singleton<MemoryManager>;
+
+/// Observes direct writes to guest memory through its physical backing, which
+/// bypass page protection and therefore every write watcher.
+using BackingWriteObserver = void (*)(void* user, VAddr virtual_addr, u64 size);
+void SetBackingWriteObserver(BackingWriteObserver observer, void* user);
+
+} // namespace Core

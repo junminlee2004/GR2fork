@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -31,13 +32,13 @@
 #include "common/string_util.h"
 #include "common/types.h"
 #include "core/file_sys/fs.h"
+#include "core/memory/kernel.h"
 #include "core/prompt_packs/prompt_packs.h"
 
 namespace PromptPacks {
 
 namespace {
 
-using Core::FileSys::FileMapContext;
 using Core::FileSys::FileStat;
 using Core::FileSys::IFile;
 using Core::FileSys::MmapPolicy;
@@ -1039,11 +1040,14 @@ public:
         return MmapPolicy::Copy;
     }
 
-    bool Map(u8* addr, u64 size, u64 offset, u32 raw_prot, const FileMapContext& ctx) override {
-        ctx.map_anonymous(addr, size);
-        const s64 got = std::max<s64>(ReadVirtual(offset, addr, size), 0);
-        std::memset(addr + got, 0, size - static_cast<u64>(got));
-        ctx.protect(addr, size, raw_prot);
+    bool Map(VAddr addr, u64 size, u64 offset, Core::MemoryMapFlags flags,
+             Core::MemoryProt raw_prot) override {
+        auto& address_space = Core::Memory::Instance()->GetAddressSpace();
+        address_space.Map(addr, size);
+        u8* const dst = std::bit_cast<u8*>(addr);
+        const s64 got = std::max<s64>(ReadVirtual(offset, dst, size), 0);
+        std::memset(dst + got, 0, size - static_cast<u64>(got));
+        address_space.Protect(addr, size, Core::ToHostPerm(raw_prot));
         return true;
     }
 

@@ -265,8 +265,8 @@ AmdGpu::Scissor ScissorOf(const AmdGpu::Regs& regs) {
 std::string SwizzleName(const AmdGpu::CompMapping& mapping) {
     constexpr std::string_view Letters = "01??rgba";
     std::string name;
-    for (const AmdGpu::CompSwizzle swizzle : mapping.array) {
-        name += Letters[static_cast<u32>(swizzle)];
+    for (u32 i = 0; i < 4; ++i) {
+        name += Letters[static_cast<u32>(mapping.Get(i))];
     }
     return name;
 }
@@ -654,8 +654,9 @@ bool GrrCapture::IdentifyFxaa(const Vulkan::GraphicsPipeline& pipeline,
     draw.target = regs.color_buffers[0];
     draw.target_hint = liverpool.last_cb_extent[0];
     // The recompiler exports component Map(i) of the shader output into target component i.
+    const AmdGpu::CompMapping target_swizzle = draw.target.Swizzle();
     for (u32 i = 0; i < draw.components.size(); ++i) {
-        draw.components[i] = static_cast<u8>(key.color_buffers[0].swizzle.Map(i));
+        draw.components[i] = static_cast<u8>(target_swizzle.Map(i));
     }
     const GrrViewport viewport = ViewportOf(regs);
     const AmdGpu::Scissor scissor = ScissorOf(regs);
