@@ -1506,8 +1506,8 @@ bool PipelineCache::DrawsPhoto() const {
 // The stamp covers every register the key reads (context, SH and uconfig), so
 // while it repeats the previous key's register-derived fields still hold; only
 // the stage resolve can still change the key, which falls back to the full
-// refresh. The Fragment runtime-info slot must be stamp-current: its rebuild
-// reads the key's color buffers, which the full refresh has already masked.
+// refresh. The Fragment runtime-info slot must be stamp-current too, so a reuse
+// never pairs the copied key with runtime info built from older registers.
 bool PipelineCache::ReuseGraphicsKey(u64 pipe_gen) {
     const u64 stamp = liverpool->GetGfxStateStamp();
     const auto& fs_slot = ri_stamp[static_cast<u32>(SwStage::Fragment)];

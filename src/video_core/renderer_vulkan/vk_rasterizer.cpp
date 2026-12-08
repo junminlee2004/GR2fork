@@ -1772,9 +1772,11 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
 
     // Build list of ranges covering the requested buffers
     VertexInputs<BufferRange> ranges{};
+    VertexInputs<u64> mapped_sizes;
     for (const auto& buffer : guest_buffers) {
         const u64 mapped_size =
             buffer.base_address != 0 ? MappedSize(buffer.base_address, buffer.GetSize()) : 0;
+        mapped_sizes.push_back(mapped_size);
         if (mapped_size != 0) {
             ranges.emplace_back(buffer.base_address, buffer.base_address + mapped_size);
         }
@@ -1811,14 +1813,15 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
     VertexInputs<vk::DeviceSize> host_offsets;
     VertexInputs<vk::DeviceSize> host_sizes;
     VertexInputs<vk::DeviceSize> host_strides;
-    for (const auto& buffer : guest_buffers) {
+    for (size_t i = 0; i < guest_buffers.size(); ++i) {
+        const auto& buffer = guest_buffers[i];
         const auto host_buffer_info =
             std::ranges::find_if(ranges_merged, [&](const BufferRange& range) {
                 return buffer.base_address >= range.base_address &&
                        buffer.base_address < range.end_address;
             });
-        const u64 mapped_size =
-            buffer.base_address != 0 ? MappedSize(buffer.base_address, buffer.GetSize()) : 0;
+        // The outer hold keeps the ranges fixed, so the first loop's sizes still hold.
+        const u64 mapped_size = mapped_sizes[i];
         if (mapped_size != 0 && host_buffer_info != ranges_merged.cend()) {
             host_buffers.emplace_back(host_buffer_info->buffer->Handle());
             host_offsets.push_back(host_buffer_info->offset + buffer.base_address -
@@ -3270,23 +3273,52 @@ bool Rasterizer::IsMapped(VAddr addr, u64 size) {
     return true;
 }
 
+// Called for every buffer binding, so the containing interval is cached per thread the same
+// way as in IsMapped; a hit returns exactly what the locked find would.
 u64 Rasterizer::MappedSize(VAddr addr, u64 size) {
+    struct CacheEntry {
+        VAddr base; // [base, limit) - 0,0 means empty slot
+        VAddr limit;
+    };
+    static constexpr size_t kCacheSize = 4;
+    thread_local std::array<CacheEntry, kCacheSize> tls_cache{};
+    thread_local u64 tls_gen = ~u64{0};
+
+    const bool cache_active = Skipcache::Framework::Instance().Active();
+    if (cache_active) {
+        const u64 cur_gen = mapped_ranges_gen_.load(std::memory_order_acquire);
+        if (cur_gen == tls_gen) [[likely]] {
+            for (const auto& e : tls_cache) {
+                if (addr >= e.base && addr < e.limit) {
+                    return std::min<u64>(size, e.limit - addr);
+                }
+            }
+        } else {
+            tls_cache.fill({0, 0});
+            tls_gen = cur_gen;
+        }
+    }
+
     Common::RecursiveSharedLock lock{mapped_ranges_mutex};
     const auto it = mapped_ranges.find(addr);
     if (it == mapped_ranges.end()) {
         return 0;
     }
+    if (cache_active) {
+        for (size_t i = kCacheSize - 1; i > 0; --i) {
+            tls_cache[i] = tls_cache[i - 1];
+        }
+        tls_cache[0] = CacheEntry{it->lower(), it->upper()};
+    }
     return std::min<u64>(size, it->upper() - addr);
 }
 
 void Rasterizer::MapMemory(VAddr addr, u64 size) {
-    {
-        std::scoped_lock lock{mapped_ranges_mutex};
-        mapped_ranges += decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
-    }
-    // Bump after the mutation is committed; release pairs with IsMapped's
-    // acquire load so a thread observing the new generation observes the
-    // new interval.
+    // Bump after the mutation, before the unlock: release pairs with the acquire loads in
+    // IsMapped and MappedSize, and a shared holder never sees the new set with the old
+    // generation.
+    std::scoped_lock lock{mapped_ranges_mutex};
+    mapped_ranges += decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
     mapped_ranges_gen_.fetch_add(1, std::memory_order_release);
 }
 
@@ -3300,8 +3332,8 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
     {
         std::scoped_lock lock{mapped_ranges_mutex};
         mapped_ranges -= decltype(mapped_ranges)::interval_type::right_open(addr, addr + size);
+        mapped_ranges_gen_.fetch_add(1, std::memory_order_release);
     }
-    mapped_ranges_gen_.fetch_add(1, std::memory_order_release);
     Skipcache::Framework::Instance().BumpMemGen();
 }
 
