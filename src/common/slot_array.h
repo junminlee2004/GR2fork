@@ -43,6 +43,11 @@ public:
     }
 
     ResourceType* Get(IndexType index) {
+        // Ids come from the guest, which can pass one that was never handed out (0xFFFFFFFF
+        // from a failed sceAjmBatchStartBuffer), so an out-of-range id finds nothing.
+        if (index < MinIndex || index - MinIndex >= m_resources.size()) {
+            return nullptr;
+        }
         auto& resource = m_resources[index - MinIndex];
         if (!resource.has_value()) {
             return nullptr;
