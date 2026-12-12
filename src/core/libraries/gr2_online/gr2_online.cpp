@@ -15,7 +15,7 @@
 
 namespace Libraries::Gr2Online {
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+void RegisterLib(HleModuleDefinition& module) {
     if (!Host::IsGravityRush2()) {
         return;
     }
@@ -32,13 +32,13 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  server.host, server.port);
     }
     Session::Arm();
-    Http::RegisterLib(sym);
-    Secure::RegisterLib(sym);
-    NpWebApi::RegisterLib(sym);
-    NpManager::RegisterLib(sym);
-    NpAuth::RegisterLib(sym);
-    Save::RegisterLib(sym);
-    Stat::RegisterLib(sym);
+    Http::RegisterLib(module);
+    Secure::RegisterLib(module);
+    NpWebApi::RegisterLib(module);
+    NpManager::RegisterLib(module);
+    NpAuth::RegisterLib(module);
+    Save::RegisterLib(module);
+    Stat::RegisterLib(module);
 }
 
 } // namespace Libraries::Gr2Online

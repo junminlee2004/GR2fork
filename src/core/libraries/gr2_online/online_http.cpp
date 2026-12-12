@@ -381,26 +381,27 @@ constexpr std::array UnimplementedNids = {
     "qISjDHrxONc",
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("A9cVMUtEp4Y", "libSceHttp", 1, "libSceHttp", sceHttpInit);
-    LIB_FUNCTION("0gYjPTR-6cY", "libSceHttp", 1, "libSceHttp", sceHttpCreateTemplate);
-    LIB_FUNCTION("qgxDBjorUxs", "libSceHttp", 1, "libSceHttp", sceHttpCreateConnectionWithURL);
-    LIB_FUNCTION("Aeu5wVKkF9w", "libSceHttp", 1, "libSceHttp", sceHttpCreateRequestWithURL);
-    LIB_FUNCTION("EY28T2bkN7k", "libSceHttp", 1, "libSceHttp", sceHttpAddRequestHeader);
-    LIB_FUNCTION("1e2BNwI-XzE", "libSceHttp", 1, "libSceHttp", sceHttpSendRequest);
-    LIB_FUNCTION("0a2TBNfE3BU", "libSceHttp", 1, "libSceHttp", sceHttpGetStatusCode);
-    LIB_FUNCTION("yuO2H2Uvnos", "libSceHttp", 1, "libSceHttp", sceHttpGetResponseContentLength);
-    LIB_FUNCTION("P5pdoykPYTk", "libSceHttp", 1, "libSceHttp", sceHttpReadData);
-    LIB_FUNCTION("aCYPMSUIaP8", "libSceHttp", 1, "libSceHttp", sceHttpGetAllResponseHeaders);
-    LIB_FUNCTION("qe7oZ+v4PWA", "libSceHttp", 1, "libSceHttp", sceHttpDeleteRequest);
-    LIB_FUNCTION("0onIrKx9NIE", "libSceHttp", 1, "libSceHttp", sceHttpGetLastErrno);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceHttp", 1, "libSceHttp");
+    lib.Export<&sceHttpInit>("A9cVMUtEp4Y");
+    lib.Export<&sceHttpCreateTemplate>("0gYjPTR-6cY");
+    lib.Export<&sceHttpCreateConnectionWithURL>("qgxDBjorUxs");
+    lib.Export<&sceHttpCreateRequestWithURL>("Aeu5wVKkF9w");
+    lib.Export<&sceHttpAddRequestHeader>("EY28T2bkN7k");
+    lib.Export<&sceHttpSendRequest>("1e2BNwI-XzE");
+    lib.Export<&sceHttpGetStatusCode>("0a2TBNfE3BU");
+    lib.Export<&sceHttpGetResponseContentLength>("yuO2H2Uvnos");
+    lib.Export<&sceHttpReadData>("P5pdoykPYTk");
+    lib.Export<&sceHttpGetAllResponseHeaders>("aCYPMSUIaP8");
+    lib.Export<&sceHttpDeleteRequest>("qe7oZ+v4PWA");
+    lib.Export<&sceHttpGetLastErrno>("0onIrKx9NIE");
 
-    LIB_FUNCTION("tsGVru3hCe8", "libSceHttp", 1, "libSceHttp", Unsupported);
-    LIB_FUNCTION("rGNm+FjIXKk", "libSceHttp", 1, "libSceHttp", Unsupported);
-    LIB_FUNCTION("Cnp77podkCU", "libSceHttp", 1, "libSceHttp", Unsupported);
+    lib.Export<&Unsupported>("tsGVru3hCe8");
+    lib.Export<&Unsupported>("rGNm+FjIXKk");
+    lib.Export<&Unsupported>("Cnp77podkCU");
 
     for (const char* nid : UnimplementedNids) {
-        LIB_FUNCTION(nid, "libSceHttp", 1, "libSceHttp", Unimplemented);
+        lib.Export<&Unimplemented>(nid);
     }
 }
 

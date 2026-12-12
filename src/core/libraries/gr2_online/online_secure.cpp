@@ -20,9 +20,10 @@ s32 PS4_SYSV_ABI sceLibSecureCryptographyDecrypt(void* ctx_a, void* buf, void* c
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("aEoi0u2FOiQ", "libSceSecure", 1, "libSceSecure", sceLibSecureCryptographyEncrypt);
-    LIB_FUNCTION("hMYgMP-Vuno", "libSceSecure", 1, "libSceSecure", sceLibSecureCryptographyDecrypt);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceSecure", 1, "libSceSecure");
+    lib.Export<&sceLibSecureCryptographyEncrypt>("aEoi0u2FOiQ");
+    lib.Export<&sceLibSecureCryptographyDecrypt>("hMYgMP-Vuno");
 }
 
 } // namespace Libraries::Gr2Online::Secure

@@ -67,12 +67,13 @@ sceNpAuthGetAuthorizationCodeV3(s32 req_id, const OrbisNpAuthGetAuthorizationCod
         auth_code);
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("KxGkOrQJTqY", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetAuthorizationCode);
-    LIB_FUNCTION("qAUXQ9GdWp8", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetAuthorizationCodeA);
-    LIB_FUNCTION("KI4dHLlTNl0", "libSceNpAuth", 1, "libSceNpAuth", sceNpAuthGetAuthorizationCodeV3);
-    LIB_FUNCTION("KxGkOrQJTqY", "libSceNpAuthCompat", 1, "libSceNpAuth",
-                 sceNpAuthGetAuthorizationCode);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib_np_auth = module.AddLibrary("libSceNpAuth", 1, "libSceNpAuth");
+    auto& lib_np_auth_compat = module.AddLibrary("libSceNpAuthCompat", 1, "libSceNpAuth");
+    lib_np_auth.Export<&sceNpAuthGetAuthorizationCode>("KxGkOrQJTqY");
+    lib_np_auth.Export<&sceNpAuthGetAuthorizationCodeA>("qAUXQ9GdWp8");
+    lib_np_auth.Export<&sceNpAuthGetAuthorizationCodeV3>("KI4dHLlTNl0");
+    lib_np_auth_compat.Export<&sceNpAuthGetAuthorizationCode>("KxGkOrQJTqY");
 }
 
 } // namespace Libraries::Gr2Online::NpAuth

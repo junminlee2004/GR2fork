@@ -6,16 +6,16 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
 #include "common/logging/log.h"
-#include "common/singleton.h"
 #include "common/types.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/gr2_online/online_host.h"
 #include "core/libraries/gr2_online/online_patches.h"
-#include "core/linker.h"
-#include "core/tls.h"
+#include "core/libraries/host_call.h"
 
 // The only platform code of this folder. Gives the host pages that hold [addr, addr + size) read
 // and write access, and execute access too when asked. False when the host refused.
@@ -275,7 +275,7 @@ void Reroute(const NameSite& site, u64 base) {
 // resolved slot again when later modules load, so the guard stays in place.
 bool InstallFreeGuard(u64 base) {
     const u64 slot = base + (FreeSlot - ListingBase);
-    const u64 guard = reinterpret_cast<u64>(HOST_CALL(FreeGuard));
+    const u64 guard = HleFunctionAddress<&FreeGuard>();
     const u64 current = *reinterpret_cast<volatile u64*>(slot);
     if (current == guard) {
         // Never taken over as the function to pass on to: every free would then call itself.
@@ -323,11 +323,14 @@ void Apply() {
     if (sites_done && guard_done) {
         return;
     }
-    const auto* module = Common::Singleton<Core::Linker>::Instance()->GetModule(0);
-    if (!module) {
+    const u64 base = [] {
+        auto& dl = Core::CurProc().p_dynlib;
+        std::shared_lock lock{dl.sx_bind};
+        return dl.libprogram ? dl.libprogram->image_base : 0;
+    }();
+    if (base == 0) {
         return;
     }
-    const u64 base = module->GetBaseAddress();
     if (!sites_done) {
         // The two longest sites hold addresses of this one build. Any other build is left as
         // it is, the import slot included.

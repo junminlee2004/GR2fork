@@ -266,12 +266,12 @@ s32 PS4_SYSV_ABI sceJpegEncEncode(OrbisJpegEncHandle handle, const OrbisJpegEncE
     return static_cast<s32>(jpeg.size());
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("K+rocojkr-I", "libSceJpegEnc", 1, "libSceJpegEnc", sceJpegEncCreate);
-    LIB_FUNCTION("j1LyMdaM+C0", "libSceJpegEnc", 1, "libSceJpegEnc", sceJpegEncDelete);
-    LIB_FUNCTION("QbrU0cUghEM", "libSceJpegEnc", 1, "libSceJpegEnc", sceJpegEncEncode);
-    LIB_FUNCTION("o6ZgXfFdWXQ", "libSceJpegEnc", 1, "libSceJpegEnc",
-                 Libraries::JpegEnc::sceJpegEncQueryMemorySize);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceJpegEnc", 1, "libSceJpegEnc");
+    lib.Export<&sceJpegEncCreate>("K+rocojkr-I");
+    lib.Export<&sceJpegEncDelete>("j1LyMdaM+C0");
+    lib.Export<&sceJpegEncEncode>("QbrU0cUghEM");
+    lib.Export<&Libraries::JpegEnc::sceJpegEncQueryMemorySize>("o6ZgXfFdWXQ");
 }
 
 } // namespace Libraries::Gr2Photo::JpegEnc

@@ -5,8 +5,8 @@
 
 #include "common/types.h"
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Gr2Photo::JpegDec {
@@ -79,6 +79,6 @@ struct OrbisJpegDecImageInfo {
 };
 static_assert(sizeof(OrbisJpegDecImageInfo) == 0x24);
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::Gr2Photo::JpegDec

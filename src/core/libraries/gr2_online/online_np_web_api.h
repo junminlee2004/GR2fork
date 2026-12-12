@@ -3,14 +3,14 @@
 
 #pragma once
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Gr2Online::NpWebApi {
 
 /// libSceNpWebApi for the profile and friend list lookups of the game: they are answered by the
 /// server of the game, not by PSN.
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::Gr2Online::NpWebApi

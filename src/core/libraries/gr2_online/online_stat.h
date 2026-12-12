@@ -3,13 +3,13 @@
 
 #pragma once
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Gr2Online::Stat {
 
 /// lstat, fstatat and _fstat, which the emulator leaves unresolved.
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::Gr2Online::Stat

@@ -4,16 +4,16 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include "common/logging/log.h"
-#include "common/singleton.h"
+#include "core/kernel/dynlib.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/gr2_online/online_host.h"
 #include "core/libraries/gr2_online/online_np_manager.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_manager.h"
-#include "core/linker.h"
 
 // The emulator's library defines these; its header does not declare them.
 namespace Libraries::Np::NpManager {
@@ -230,10 +230,11 @@ static u64 ToolkitBase() {
     if (const u64 base = found) {
         return base;
     }
-    const auto* linker = Common::Singleton<Core::Linker>::Instance();
-    for (s32 i = 0; const auto* module = linker->GetModule(i); ++i) {
-        if (module->name.contains("libSceNpToolkit")) {
-            found = module->GetBaseAddress();
+    auto& dl = Core::CurProc().p_dynlib;
+    std::shared_lock lock{dl.sx_bind};
+    for (const auto& module : dl.objects) {
+        if (module.name.contains("libSceNpToolkit")) {
+            found = module.image_base;
             return found;
         }
     }
@@ -291,34 +292,34 @@ s32 PS4_SYSV_ABI GetAvatarUrl(u8* future, const u8* request, bool async) {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib_np_manager = module.AddLibrary("libSceNpManager", 1, "libSceNpManager");
+    auto& lib_np_manager_compat = module.AddLibrary("libSceNpManagerCompat", 1, "libSceNpManager");
+    auto& lib_np_manager_for_toolkit =
+        module.AddLibrary("libSceNpManagerForToolkit", 1, "libSceNpManager");
+    auto& lib_np_toolkit = module.AddLibrary("libSceNpToolkit", 1, "libSceNpToolkit");
     Host::OnSignInChange([](s32 user_id, bool) {
         if (user_id == Host::UserId()) {
             OweState();
         }
     });
 
-    LIB_FUNCTION("p-o74CnoNzY", "libSceNpManager", 1, "libSceNpManager", sceNpGetNpId);
-    LIB_FUNCTION("XDncXQIJUSk", "libSceNpManager", 1, "libSceNpManager", sceNpGetOnlineId);
-    LIB_FUNCTION("F6E4ycq9Dbg", "libSceNpManager", 1, "libSceNpManager", sceNpGetUserIdByOnlineId);
-    LIB_FUNCTION("a8R9-75u4iM", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountId);
-    LIB_FUNCTION("a8R9-75u4iM", "libSceNpManagerCompat", 1, "libSceNpManager", sceNpGetAccountId);
-    LIB_FUNCTION("Ghz9iWDUtC4", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountCountry);
-    LIB_FUNCTION("KZ1Mj9yEGYc", "libSceNpManager", 1, "libSceNpManager", sceNpGetAccountLanguage);
-    LIB_FUNCTION("3Zl8BePTh9Y", "libSceNpManager", 1, "libSceNpManager", sceNpCheckCallback);
-    LIB_FUNCTION("JELHf4xPufo", "libSceNpManager", 1, "libSceNpManager", sceNpCheckCallback);
-    LIB_FUNCTION("hw5KNqAAels", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpRegisterNpReachabilityStateCallback);
-    LIB_FUNCTION("cRILAEvn+9M", "libSceNpManager", 1, "libSceNpManager",
-                 sceNpUnregisterNpReachabilityStateCallback);
-    LIB_FUNCTION("JELHf4xPufo", "libSceNpManagerForToolkit", 1, "libSceNpManager",
-                 sceNpCheckCallback);
-    LIB_FUNCTION("0c7HbXRKUt4", "libSceNpManagerForToolkit", 1, "libSceNpManager",
-                 sceNpRegisterStateCallbackForToolkit);
-    LIB_FUNCTION("YIvqqvJyjEc", "libSceNpManagerForToolkit", 1, "libSceNpManager",
-                 sceNpUnregisterStateCallbackForToolkit);
+    lib_np_manager.Export<&sceNpGetNpId>("p-o74CnoNzY");
+    lib_np_manager.Export<&sceNpGetOnlineId>("XDncXQIJUSk");
+    lib_np_manager.Export<&sceNpGetUserIdByOnlineId>("F6E4ycq9Dbg");
+    lib_np_manager.Export<&sceNpGetAccountId>("a8R9-75u4iM");
+    lib_np_manager_compat.Export<&sceNpGetAccountId>("a8R9-75u4iM");
+    lib_np_manager.Export<&sceNpGetAccountCountry>("Ghz9iWDUtC4");
+    lib_np_manager.Export<&sceNpGetAccountLanguage>("KZ1Mj9yEGYc");
+    lib_np_manager.Export<&sceNpCheckCallback>("3Zl8BePTh9Y");
+    lib_np_manager.Export<&sceNpCheckCallback>("JELHf4xPufo");
+    lib_np_manager.Export<&sceNpRegisterNpReachabilityStateCallback>("hw5KNqAAels");
+    lib_np_manager.Export<&sceNpUnregisterNpReachabilityStateCallback>("cRILAEvn+9M");
+    lib_np_manager_for_toolkit.Export<&sceNpCheckCallback>("JELHf4xPufo");
+    lib_np_manager_for_toolkit.Export<&sceNpRegisterStateCallbackForToolkit>("0c7HbXRKUt4");
+    lib_np_manager_for_toolkit.Export<&sceNpUnregisterStateCallbackForToolkit>("YIvqqvJyjEc");
 
-    LIB_FUNCTION("3jeBu0QFXWU", "libSceNpToolkit", 1, "libSceNpToolkit", GetAvatarUrl);
+    lib_np_toolkit.Export<&GetAvatarUrl>("3jeBu0QFXWU");
 }
 
 } // namespace Libraries::Gr2Online::NpManager

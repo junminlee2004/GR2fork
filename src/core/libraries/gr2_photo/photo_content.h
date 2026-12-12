@@ -3,13 +3,13 @@
 
 #pragma once
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Gr2Photo::Content {
 
 /// libSceContentExport, libSceContentSearch and libSceContentDelete over the photo gallery.
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::Gr2Photo::Content

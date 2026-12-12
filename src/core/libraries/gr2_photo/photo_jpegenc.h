@@ -3,14 +3,14 @@
 
 #pragma once
 
-namespace Core::Loader {
-class SymbolsResolver;
+namespace Libraries {
+struct HleModuleDefinition;
 }
 
 namespace Libraries::Gr2Photo::JpegEnc {
 
 /// libSceJpegEnc with an encoder that takes a photo from the render target and files it in the
 /// gallery.
-void RegisterLib(Core::Loader::SymbolsResolver* sym);
+void RegisterLib(HleModuleDefinition& module);
 
 } // namespace Libraries::Gr2Photo::JpegEnc

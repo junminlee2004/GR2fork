@@ -32,7 +32,7 @@
 #include "common/string_util.h"
 #include "common/types.h"
 #include "core/file_sys/fs.h"
-#include "core/memory/kernel.h"
+#include "core/kernel/kernel.h"
 #include "core/prompt_packs/prompt_packs.h"
 
 namespace PromptPacks {

@@ -15,7 +15,7 @@ namespace Libraries::Gr2Photo {
 // The game renders a photo into a target of this size before it encodes it.
 constexpr u32 PhotoSize = 1024;
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
+void RegisterLib(HleModuleDefinition& module) {
     if (!Common::IsGravityRush2()) {
         return;
     }
@@ -25,9 +25,9 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LOG_INFO(Lib_Jpeg, "Gravity Rush 2: photo mode runs on HLE");
     VideoCore::PhotoReadback::Arm(PhotoSize, PhotoSize);
     Gallery::Setup();
-    JpegEnc::RegisterLib(sym);
-    JpegDec::RegisterLib(sym);
-    Content::RegisterLib(sym);
+    JpegEnc::RegisterLib(module);
+    JpegDec::RegisterLib(module);
+    Content::RegisterLib(module);
 }
 
 } // namespace Libraries::Gr2Photo

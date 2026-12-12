@@ -204,8 +204,9 @@ SaveData::Error PS4_SYSV_ABI sceSaveDataMount2(const SaveData::OrbisSaveDataMoun
     return ret;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("0z45PIH+SNI", "libSceSaveData", 1, "libSceSaveData", sceSaveDataMount2);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib = module.AddLibrary("libSceSaveData", 1, "libSceSaveData");
+    lib.Export<&sceSaveDataMount2>("0z45PIH+SNI");
 }
 
 } // namespace Libraries::Gr2Online::Save

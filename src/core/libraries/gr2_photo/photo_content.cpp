@@ -244,43 +244,29 @@ s32 PS4_SYSV_ABI sceContentDeleteTerminate() {
     return ORBIS_OK;
 }
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("FzEWeYnAFlI", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportInit);
-    LIB_FUNCTION("FCygF4Ec4so", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportStart);
-    LIB_FUNCTION("AOWqIYsgVHs", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportFromData);
-    LIB_FUNCTION("uZTQHI50WpY", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportFromDataWithThumbnail);
-    LIB_FUNCTION("tb3cZTCl8Ps", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportFinish);
-    LIB_FUNCTION("+KDWny9Y-6k", "libSceContentExport", 1, "libSceContentExport",
-                 sceContentExportTerm);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib_content_export = module.AddLibrary("libSceContentExport", 1, "libSceContentExport");
+    auto& lib_content_search = module.AddLibrary("libSceContentSearch", 1, "libSceContentSearch");
+    auto& lib_content_delete = module.AddLibrary("libSceContentDelete", 1, "libSceContentDelete");
+    lib_content_export.Export<&sceContentExportInit>("FzEWeYnAFlI");
+    lib_content_export.Export<&sceContentExportStart>("FCygF4Ec4so");
+    lib_content_export.Export<&sceContentExportFromData>("AOWqIYsgVHs");
+    lib_content_export.Export<&sceContentExportFromDataWithThumbnail>("uZTQHI50WpY");
+    lib_content_export.Export<&sceContentExportFinish>("tb3cZTCl8Ps");
+    lib_content_export.Export<&sceContentExportTerm>("+KDWny9Y-6k");
 
-    LIB_FUNCTION("dPj4ZtRcIWk", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchInit);
-    LIB_FUNCTION("1xSZodB2geA", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchTerm);
-    LIB_FUNCTION("FRT4EYtZU1Y", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchGetMyApplicationIndex);
-    LIB_FUNCTION("o-RBPV0qr8c", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchGetNumOfContent);
-    LIB_FUNCTION("TEW3IKxYfXc", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchSearchContent);
-    LIB_FUNCTION("bjAlYWwRTJA", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchOpenMetadataByContentId);
-    LIB_FUNCTION("ruNe-FgCzO8", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchGetMetadataValue);
-    LIB_FUNCTION("-YbpaF0XS-I", "libSceContentSearch", 1, "libSceContentSearch",
-                 sceContentSearchCloseMetadata);
+    lib_content_search.Export<&sceContentSearchInit>("dPj4ZtRcIWk");
+    lib_content_search.Export<&sceContentSearchTerm>("1xSZodB2geA");
+    lib_content_search.Export<&sceContentSearchGetMyApplicationIndex>("FRT4EYtZU1Y");
+    lib_content_search.Export<&sceContentSearchGetNumOfContent>("o-RBPV0qr8c");
+    lib_content_search.Export<&sceContentSearchSearchContent>("TEW3IKxYfXc");
+    lib_content_search.Export<&sceContentSearchOpenMetadataByContentId>("bjAlYWwRTJA");
+    lib_content_search.Export<&sceContentSearchGetMetadataValue>("ruNe-FgCzO8");
+    lib_content_search.Export<&sceContentSearchCloseMetadata>("-YbpaF0XS-I");
 
-    LIB_FUNCTION("zoxb0wEChEM", "libSceContentDelete", 1, "libSceContentDelete",
-                 sceContentDeleteInitialize);
-    LIB_FUNCTION("pXJh3aVk8Ks", "libSceContentDelete", 1, "libSceContentDelete",
-                 sceContentDeleteById);
-    LIB_FUNCTION("5XLSih32qHA", "libSceContentDelete", 1, "libSceContentDelete",
-                 sceContentDeleteTerminate);
+    lib_content_delete.Export<&sceContentDeleteInitialize>("zoxb0wEChEM");
+    lib_content_delete.Export<&sceContentDeleteById>("pXJh3aVk8Ks");
+    lib_content_delete.Export<&sceContentDeleteTerminate>("5XLSih32qHA");
 }
 
 } // namespace Libraries::Gr2Photo::Content

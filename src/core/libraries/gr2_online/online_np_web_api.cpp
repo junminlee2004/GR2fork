@@ -289,30 +289,32 @@ constexpr std::array UnimplementedCompatNids = {
     "wjYEvo4xbcA", "qK4o2656W4w", "2edrkr0c-wg",
 };
 
-void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("G3AnLNdRBjE", "libSceNpWebApi", 1, "libSceNpWebApi", sceNpWebApiInitialize);
-    LIB_FUNCTION("rdgs5Z1MyFw", "libSceNpWebApi", 1, "libSceNpWebApi", sceNpWebApiCreateRequest);
-    LIB_FUNCTION("noQgleu+KLE", "libSceNpWebApi", 1, "libSceNpWebApi", sceNpWebApiDeleteRequest);
-    LIB_FUNCTION("KjNeZ-29ysQ", "libSceNpWebApi", 1, "libSceNpWebApi", sceNpWebApiSendRequest2);
-    LIB_FUNCTION("CQtPRSF6Ds8", "libSceNpWebApi", 1, "libSceNpWebApi", sceNpWebApiReadData);
-    LIB_FUNCTION("or0e885BlXo", "libSceNpWebApi", 1, "libSceNpWebApi", sceNpWebApiUtilityParseNpId);
+void RegisterLib(HleModuleDefinition& module) {
+    auto& lib_np_web_api = module.AddLibrary("libSceNpWebApi", 1, "libSceNpWebApi");
+    auto& lib_np_web_api_compat = module.AddLibrary("libSceNpWebApiCompat", 1, "libSceNpWebApi");
+    lib_np_web_api.Export<&sceNpWebApiInitialize>("G3AnLNdRBjE");
+    lib_np_web_api.Export<&sceNpWebApiCreateRequest>("rdgs5Z1MyFw");
+    lib_np_web_api.Export<&sceNpWebApiDeleteRequest>("noQgleu+KLE");
+    lib_np_web_api.Export<&sceNpWebApiSendRequest2>("KjNeZ-29ysQ");
+    lib_np_web_api.Export<&sceNpWebApiReadData>("CQtPRSF6Ds8");
+    lib_np_web_api.Export<&sceNpWebApiUtilityParseNpId>("or0e885BlXo");
 
-    LIB_FUNCTION("y5Ta5JCzQHY", "libSceNpWebApi", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("sIFx734+xys", "libSceNpWebApi", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("HVgWmGIOKdk", "libSceNpWebApi", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("PfSTDCgNMgc", "libSceNpWebApi", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("kJQJE0uKm5w", "libSceNpWebApi", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("y5Ta5JCzQHY", "libSceNpWebApiCompat", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("sIFx734+xys", "libSceNpWebApiCompat", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("HVgWmGIOKdk", "libSceNpWebApiCompat", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("PfSTDCgNMgc", "libSceNpWebApiCompat", 1, "libSceNpWebApi", NewPushId);
-    LIB_FUNCTION("kJQJE0uKm5w", "libSceNpWebApiCompat", 1, "libSceNpWebApi", NewPushId);
+    lib_np_web_api.Export<&NewPushId>("y5Ta5JCzQHY");
+    lib_np_web_api.Export<&NewPushId>("sIFx734+xys");
+    lib_np_web_api.Export<&NewPushId>("HVgWmGIOKdk");
+    lib_np_web_api.Export<&NewPushId>("PfSTDCgNMgc");
+    lib_np_web_api.Export<&NewPushId>("kJQJE0uKm5w");
+    lib_np_web_api_compat.Export<&NewPushId>("y5Ta5JCzQHY");
+    lib_np_web_api_compat.Export<&NewPushId>("sIFx734+xys");
+    lib_np_web_api_compat.Export<&NewPushId>("HVgWmGIOKdk");
+    lib_np_web_api_compat.Export<&NewPushId>("PfSTDCgNMgc");
+    lib_np_web_api_compat.Export<&NewPushId>("kJQJE0uKm5w");
 
     for (const char* nid : UnimplementedNids) {
-        LIB_FUNCTION(nid, "libSceNpWebApi", 1, "libSceNpWebApi", Unimplemented);
+        lib_np_web_api.Export<&Unimplemented>(nid);
     }
     for (const char* nid : UnimplementedCompatNids) {
-        LIB_FUNCTION(nid, "libSceNpWebApiCompat", 1, "libSceNpWebApi", Unimplemented);
+        lib_np_web_api_compat.Export<&Unimplemented>(nid);
     }
 }
 
