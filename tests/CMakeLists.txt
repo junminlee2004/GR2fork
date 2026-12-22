@@ -202,6 +202,7 @@ target_link_libraries(shadps4_ngs2_test PRIVATE
     toml11::toml11
     SDL3::SDL3
     spdlog::spdlog
+    LibAtrac9
 )
 target_link_libraries(shadps4_gcn_test PRIVATE
     GTest::gtest_main
