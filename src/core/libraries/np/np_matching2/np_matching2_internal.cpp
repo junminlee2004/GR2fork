@@ -1784,10 +1784,11 @@ void InitEventDispatcher() {
     if (state.dispatch_running.exchange(true)) {
         return;
     }
-    const s32 rc = NpCommon::sceNpCreateThread(
-        &state.dispatch_thread, EventDispatcherThreadMain, nullptr,
-        Libraries::Kernel::ORBIS_KERNEL_PRIO_FIFO_DEFAULT,
-        ORBIS_NP_MATCHING2_THREAD_STACK_SIZE_DEFAULT, 0, "SceNpMatching2Ex");
+    // The kernel only takes a name from guest memory. The thread names itself.
+    const s32 rc =
+        NpCommon::sceNpCreateThread(&state.dispatch_thread, EventDispatcherThreadMain, nullptr,
+                                    Libraries::Kernel::ORBIS_KERNEL_PRIO_FIFO_DEFAULT,
+                                    ORBIS_NP_MATCHING2_THREAD_STACK_SIZE_DEFAULT, 0, nullptr);
     if (rc < 0) {
         LOG_ERROR(Lib_NpMatching2, "failed to create event dispatcher thread: {:#x}", rc);
         state.dispatch_running.store(false);

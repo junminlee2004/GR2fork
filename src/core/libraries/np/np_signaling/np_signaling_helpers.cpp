@@ -346,8 +346,9 @@ static void StartDispatchThread(s32 priority, u64 affinity_mask, u64 stack_size)
     std::lock_guard<std::mutex> lock(state.dispatch_mutex);
     state.dispatch_stop = false;
     if (!state.dispatch_thread) {
+        // The kernel only takes a name from guest memory.
         NpCommon::sceNpCreateThread(&state.dispatch_thread, DispatchThreadFunc, nullptr, priority,
-                                    stack_size, affinity_mask, "SceNpSignalingMain");
+                                    stack_size, affinity_mask, nullptr);
     }
 }
 
